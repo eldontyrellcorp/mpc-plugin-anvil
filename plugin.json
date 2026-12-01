@@ -1,0 +1,17 @@
+{
+  "name": "Anvil",
+  "manufacturer": "Stephane Schmitz",
+  "version": "1.0.0",
+  "format": "vst2",
+  "kind": "instrument",
+  "uid": "SkAV",
+  "numInputs": 0,
+  "numOutputs": 2,
+  "category": "Drum",
+  "file32": "VST/anvil-arm32.so",
+  "file64": "VST/anvil-arm64.so",
+  "description": "Anvil: an analogue-style percussion synthesizer with an eight-step pitch and velocity sequencer. Two VCOs (triangle or square) with a decay envelope, hard sync and 1-2 FM, white or pink noise, a 4-pole low-pass or high-pass ladder filter with its own decay, a VCA with a fast or slow attack, a patch bay of six cables, the MPC's tempo or its own. 37 programs: kicks, snares, hats, toms, metal, basses and sequences.",
+  "author": "Stephane Schmitz",
+  "url": "https://github.com/eldontyrellcorp/mpc-plugin-anvil",
+  "license": "GPL-3.0-only"
+}

@@ -1,0 +1,72 @@
+# index, name: Anvil's parameters (tests/check_params.py)
+0	VCO1 Frequency
+1	VCO1 Shape
+2	VCO1 Envelope
+3	Seq Pitch Mod
+4	VCO1 Level
+5	VCO EG Decay
+6	VCO2 Frequency
+7	VCO2 Shape
+8	VCO2 Envelope
+9	Hard Sync
+10	VCO2 Level
+11	1-2 FM Amt
+12	Noise Color
+13	Noise/Ext
+14	VCA Mode
+15	VCA Decay
+16	Volume
+17	VCF Mode
+18	Cutoff
+19	Resonance
+20	VCF Decay
+21	VCF Envelope
+22	Noise/VCF Mod
+23	Tempo
+24	Clock
+25	Scale
+26	Pitch 1
+27	Pitch 2
+28	Pitch 3
+29	Pitch 4
+30	Pitch 5
+31	Pitch 6
+32	Pitch 7
+33	Pitch 8
+34	Vel 1
+35	Vel 2
+36	Vel 3
+37	Vel 4
+38	Vel 5
+39	Vel 6
+40	Vel 7
+41	Vel 8
+42	Trigger
+43	Play/Stop
+44	Advance
+45	Step
+46	Cable 1 From
+47	Cable 1 To
+48	Cable 1 Amount
+49	Cable 2 From
+50	Cable 2 To
+51	Cable 2 Amount
+52	Cable 3 From
+53	Cable 3 To
+54	Cable 3 Amount
+55	Cable 4 From
+56	Cable 4 To
+57	Cable 4 Amount
+58	Cable 5 From
+59	Cable 5 To
+60	Cable 5 Amount
+61	Cable 6 From
+62	Cable 6 To
+63	Cable 6 Amount
+64	Note Mode
+65	Pitch Range
+66	Quantize
+67	Length
+68	VCO Reset
+69	Program
+70	Program View
