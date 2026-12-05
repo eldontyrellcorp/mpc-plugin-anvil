@@ -435,10 +435,12 @@ def pointer(im, c, R, ang, N):
             fill=(214, 214, 210, 255), width=int(N * 0.06))
 
 
-def lever_images(w, h, pos):
-    """a chrome toggle's lever in one position's cell (pos: "up", "mid", "down"), and an empty cell"""
-    on = "lever_%s_%d_%d.png" % (pos, w, h)
-    off = "none_%d_%d.png" % (w, h)
+def lever_images(w, h, pos, W=None, H=None, dy=0):
+    """a chrome toggle's lever in one position's cell (pos: "up", "mid", "down"), and an empty cell.
+    W x H is the touch cell (bigger than the lever's w x h cell); the lever's cell sits centred across it, dy from its top."""
+    W, H = W or w, H or h
+    on = "lever_%s_%d_%d_%d_%d_%d.png" % (pos, w, h, W, H, dy)
+    off = "none_%d_%d.png" % (W, H)
     if not os.path.exists(os.path.join(OUT, on)):
         S4 = 4
         im = Image.new("RGBA", (w * S4, h * S4), (0, 0, 0, 0))
@@ -463,8 +465,10 @@ def lever_images(w, h, pos):
             cy = h * S4 / 2
             d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(226, 226, 230, 255), outline=(100, 100, 104, 255), width=S4)
             d.ellipse((cx - r * 0.5, cy - r * 0.6, cx + r * 0.1, cy - r * 0.05), fill=(255, 255, 255, 200))
-        im.resize((w, h), Image.LANCZOS).save(os.path.join(OUT, on))
-        Image.new("RGBA", (w, h), (0, 0, 0, 0)).save(os.path.join(OUT, off))
+        cell = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        cell.alpha_composite(im.resize((w, h), Image.LANCZOS), ((W - w) // 2, dy))
+        cell.save(os.path.join(OUT, on))
+        Image.new("RGBA", (W, H), (0, 0, 0, 0)).save(os.path.join(OUT, off))
     return on, off
 
 
@@ -628,28 +632,38 @@ def place_scale(ctx, d, cx, cy, size):
     ctx.prev.append(("knob", "Scale", rect, strip, 8))
 
 
-def place_switch(ctx, d, p, cx, cy, n, r):
-    """a toggle: the bezel on the page; one button per position (touch a position to move the lever there)"""
+def place_switch(ctx, d, p, cx, cy, n, r, hit_w, hit_h):
+    """a toggle: the bezel on the page; one button per position (touch a position to move the lever there).
+    The touch cells are much bigger than the lever (hit_w x hit_h over the whole switch, split between its positions),
+    so a finger finds them: touching a position's legend also moves the lever there."""
     bezel(d, cx, cy, r)
-    w = int(round(r * 1.25))
-    h_all = r * 3.2
-    cell = h_all / n
-    pos = ["up", "down"] if n == 2 else ["up", "mid", "down"]
+    w = int(round(r * 1.3))
+    half = r * 1.6                      # the lever's reach from the pivot
+    b = 0.0 if n == 2 else r * 0.74     # where the touch cells meet (a 3-way switch's middle cell is 2b tall)
+    if n == 3:
+        # the pivot boss the levers come out of (the middle lever's ball sits on it)
+        d.ellipse(sc(cx - b, cy - b, cx + b, cy + b), fill=(120, 120, 124, 255), outline=(64, 64, 66, 255), width=max(1, SS))
+        d.ellipse(sc(cx - b * 0.6, cy - b * 0.7, cx + b * 0.1, cy - b * 0.1), fill=(170, 170, 176, 255))
+    hit_w, H = int(round(hit_w)), hit_h / 2
+    if n == 2:
+        cells = [("up", -H, 0.0, -half, 0.0), ("down", 0.0, H, 0.0, half)]
+    else:
+        cells = [("up", -H, -b, -half, -b), ("mid", -b, b, -b, b), ("down", b, H, b, half)]
     # a touch target over the whole switch for the Q-Link and its focus (behind the levers)
-    hit = (cx - r * 1.1, cy - h_all / 2 - 2, r * 2.2, h_all + 4)
+    hit = (cx - hit_w / 2, cy - H, hit_w, int(round(hit_h)))
     cname = "swfocus_%d_%d" % (round(hit[2]), round(hit[3]))
     if cname not in ctx.defs:
         ctx.defs[cname] = component([focus_ring(round(hit[2]), round(hit[3]))], "knob overlay")
     ctx.children.append(entry(p + " focus", cname, obj(("version", 1), ("handleName", "Data")), hit, remap=ctx.bind(p), focus="Yes"))
-    for k in range(n):
+    for k, (pos, h0, h1, v0, v1) in enumerate(cells):
         choice = n - 1 - k
-        y0 = cy - h_all / 2 + cell * k
-        hh = int(round(cell))
-        on, off = lever_images(w, hh, pos[k])
-        rect = (cx - w / 2, y0, w, hh)
-        cname = "sw_%s_%d_%d_%d_%d" % (pos[k], w, hh, choice, n)
+        hy0, hh = int(round(cy + h0)), int(round(h1 - h0))
+        vh = int(round(v1 - v0))
+        on, off = lever_images(w, vh, pos, hit_w, hh, int(round(cy + v0)) - hy0)
+        rect = (cx - hit_w / 2, hy0, hit_w, hh)
+        cname = "sw_%s_%d_%d_%d_%d_%d_%d" % (pos, w, vh, hit_w, hh, choice, n)
         if cname not in ctx.defs:
-            ctx.defs[cname] = component([button("lever", on, off, choice, n, (0, 0, w, hh))], qlink=False)
+            ctx.defs[cname] = component([button("lever", on, off, choice, n, (0, 0, hit_w, hh))], qlink=False)
         ctx.children.append(entry("%s %d" % (p, choice), cname, obj(("version", 1), ("handleName", "Data")), rect, remap=ctx.bind(p)))
         ctx.prev.append(("lever", p, rect, choice, n, on))
 
@@ -787,7 +801,7 @@ def draw_panel(ctx, img):
         elif kind == "SC":
             place_scale(ctx, d, cx, cy, int(round(86 * E)) // 2 * 2)
         else:
-            place_switch(ctx, d, p, cx, cy, extra, 17 * E)
+            place_switch(ctx, d, p, cx, cy, extra, 21 * E, 56, 72)
     step_lights(ctx, img, [P(x, LED_Y)[0] for x in STEP_X], P(0, LED_Y)[1], 6)
     keys(ctx, d, [(p, *P(x, 920)) for p, x in KEYS], int(round(78 * E)), int(round(70 * E)), 0)
     # the program: its name in the bar over the name (touch it to choose one)
@@ -857,7 +871,7 @@ def draw_sequencer(ctx, img):
     text(d, 236, 108, "MPC", 13)
     text(d, 272, 160, "NOTE", 13)
     text(d, 236, 212, "INT", 13)
-    place_switch(ctx, d, "Clock", 236, 160, 3, 19)
+    place_switch(ctx, d, "Clock", 236, 160, 3, 22, 76, 112)
     text(d, 150, 268, "SCALE", 18)
     sx, sy, sr = 150, 352, 64
     for k, t in enumerate(["1/4", "1/8", "1/16", "1/32", "1/4T", "1/8T", "1/16T", "1/32T"]):
