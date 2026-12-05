@@ -70,3 +70,13 @@
 68	VCO Reset
 69	Program
 70	Program View
+71	VCO1 FX Type
+72	VCO1 FX Mix
+73	VCO1 FX Param 1
+74	VCO1 FX Param 2
+75	VCO1 FX Place
+76	VCO2 FX Type
+77	VCO2 FX Mix
+78	VCO2 FX Param 1
+79	VCO2 FX Param 2
+80	VCO2 FX Place

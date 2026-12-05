@@ -3,7 +3,7 @@
 An analogue-style percussion synthesizer with an eight-step sequencer for Akai MPC standalone hardware (an
 instrument, VST2, built with the MPC Plugin SDK). Its panel follows the layout of a well-known semi-modular
 percussion synthesizer (the Behringer Edge): two oscillators with a decay envelope, noise, a 4-pole filter, a VCA,
-a pitch and velocity sequencer and a patch bay. The DSP, the drawings, the lettering and the emblem are original;
+a pitch and velocity sequencer and a patch bay, plus an effect slot for each oscillator. The DSP, the drawings, the lettering and the emblem are original;
 no maker's name or logo is on the panel.
 
 ![The panel](preview/01_panel.png)
@@ -20,10 +20,31 @@ no maker's name or logo is on the panel.
   cutoff.
 - **The VCA**: a decay envelope with a FAST (1 ms) or SLOW (100 ms) attack, then VOLUME.
 - **Velocity**: each step's VEL sets the height of all three envelopes, and shortens the filter's decay.
+- **An effect for each VCO** (F5 EFFECTS, since 1.1): see below.
 
 The voice runs at twice the sample rate. Its oscillators are band-limited: band-limited steps for the square's
 edges and for sync, band-limited ramps for the triangle's corners. A 3.5 kHz square aliases at -79 dB and a
 triangle at -107 dB. Each VCO drifts a few cents, slowly, as analogue ones do.
+
+## The effects
+
+Each VCO has its own effect slot, with the 38 effect types of Noema (same author): chorus, ensemble, flanger,
+phaser, delays (on the tempo), ping-pong, tape echo, twelve reverbs (hall, plate, room, deep, gated, reverse...),
+dimension, mood filter, pitch shifters, rotary, EQ, enhancer, compressor, distortions, amp, stereo width, auto pan
+and noise gate. Each has a MIX and two parameters, whose values read in the type's units (a reverb's decay in
+seconds, a delay's note value, a pitch in semitones...). PLACE sets where it sits:
+
+- **PRE**: between the VCO and the mixer. The filter and the VCA shape the effect: a chorus, phaser, drive or
+  pitch shifter on one oscillator, the other dry. A reverb or delay here is cut short by the VCA's decay.
+- **POST** (the default): the VCO, through the VCA's envelope, is sent to the effect, and its return joins after
+  the VCA at the VCO's LEVEL. Reverb and delay tails ring on past the hit. For the reverbs and delays, MIX is the
+  return's level and the dry VCO stays in the filter; for the other types, MIX moves the VCO from the filter to the
+  effect (as an insert's dry/wet blend does).
+
+The effects are stereo. While a PRE effect is on, the mixer, the filter and the VCA run twice (left and right);
+with the slots off, Anvil sounds exactly as 1.0 did. The tempo delays follow TEMPO on the INT clock, else the
+MPC's tempo. The effects run at the voice's rate, twice the sample rate: two plates on PRE cost about 2 % of real
+time on a desktop computer.
 
 ## The sequencer
 
@@ -72,25 +93,29 @@ the PATCH pages (F3, and F3 again for cables 4 to 6). On PANEL a cable's coloure
 | F2 | SEQUENCER: TEMPO, CLOCK, SCALE, the keys, the steps larger with their values | pitch 1-4, 5-8, velocity 1-4, 5-8 |
 | F3 | PATCH 1-3, PATCH 4-6 (F3 again) | each cable's source, destination, amount |
 | F4 | SETUP | notes, range, quantize, length; VCO reset, clock, scale, tempo |
+| F5 | EFFECTS: VCO 1's and VCO 2's effect, side by side | VCO 1's type, mix, param 1, param 2; VCO 2's |
 
 The program's name is in the bar over ANVIL on PANEL (touch it to choose one), and on SETUP.
 
 ## Programs
 
-37 programs set the whole panel, the steps and the cables (not the clock or the note mode):
+49 programs set the whole panel, the steps, the cables and the effects (not the clock or the note mode):
 - **Drums**: ANVIL KICK, DEEP KICK, CLICK KICK, ZAP KICK, SNARE, CLOSED HAT, OPEN HAT, RIMSHOT, COWBELL, CONGAS,
   WOOD BLOCK, FM TOMS, ELECTRO TOMS, SHAKER, DRUM KIT (kick and snare from one patch), METAL HITS, HP CLANG.
 - **Basses and sequences**: ACID STEPS, PLUCK BASS, RUBBER BASS, FM BASS, DARK PULSE, TECHNO STAB, SYNC SEQ, ARP
   BLIPS, MARIMBA, BELL TONES.
 - **The patch bay**: VELOCITY FM, TRILL HITS, DECAY STEPS, DRUM ROLLS, RAIN.
 - **Effects**: LASER, ROBOT TALK, NOISE SWEEPS, SWELL.
+- **The effect slots** (1.1): PLATE SNARE, GATED KICK, AMP KICK, DUB RIM, ROOM TOMS, SPACE TOMS, TAPE COWBELL,
+  OCTAVE METAL, CHORUS PLUCK, PHASER ACID, ROTARY PULSE, CRUSHED BLIPS.
 - **INIT**.
 
 The programs are levelled to about the same loudness.
 
 ## Differences from the hardware
 
-- One voice, mono (both outputs carry it). No poly chain, MIDI channel switches or MIDI out.
+- One voice, mono unless an effect makes it stereo. No poly chain, MIDI channel switches or MIDI out.
+- The effect slots are not on the hardware.
 - The clock switch's MIDI and USB positions are MPC and NOTE here; the EXT AUDIO jack takes a patched output, not
   an outside signal.
 - The patch bay has six cables, each with an amount (the hardware's cables have none).
@@ -99,7 +124,7 @@ The programs are levelled to about the same loudness.
 
 ```
 python3 tools/build.py      # the native build, the parameter check, the skin, the MPC builds, the validator
-sh tests/run.sh             # every program, the clocks, the note modes, the voice, the patch bay, a project, 48 kHz
+sh tests/run.sh             # every program, the clocks, the note modes, the voice, the patch bay, the effects, a project, 48 kHz
 ```
 
 - `tools/make_skin.py` draws the pages.

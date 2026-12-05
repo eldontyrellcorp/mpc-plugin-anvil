@@ -3,7 +3,8 @@
 //
 // Anvil - an analogue-style percussion synthesizer for the MPC: two VCOs with a decay envelope, noise, a 4-pole
 // low-pass / high-pass filter, a VCA, an eight-step pitch and velocity sequencer and a patch bay (engine.h has
-// the sound). Every control of its front panel is a parameter here.
+// the sound). Every control of its front panel is a parameter here. Since 1.1: an effect slot for each VCO
+// (38 types, fx.h, as Noema's), PRE (before the mixer) or POST (a send whose return joins after the VCA).
 //
 // Host patterns (as Felis and Terrarium): a choice is an equal part of a Q-Link's turn (zone()); the plugin's
 // answers to the host (a program's values, the step light, the keys springing back) are told from process();
@@ -15,6 +16,7 @@
 #include "program_levels.h"
 #include "trace.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -41,9 +43,12 @@ enum P
     kCable1 = kStepView + 1,                     // each cable: its source, its destination, its amount
     kNoteMode = kCable1 + 3 * kCables, kRange, kQuantize, kLength, kVcoReset,
     kProgram, kProgramView,
-    kNumParams
+    kFxBase,                                     // 1.1: each VCO's effect: type, mix, two parameters, PRE or POST
+    kNumParams = kFxBase + 2 * 5
 };
-static_assert(kTrigger == 42 && kCable1 == 46 && kNoteMode == 64 && kNumParams == 71, "the parameters' numbers are permanent");
+static_assert(kTrigger == 42 && kCable1 == 46 && kNoteMode == 64 && kFxBase == 71 && kNumParams == 81, "the parameters' numbers are permanent");
+constexpr int kFxType = 0, kFxMix = 1, kFxP1 = 2, kFxP2 = 3, kFxPlace = 4;
+inline int fxParam(int slot, int which) { return kFxBase + 5 * slot + which; }
 
 const double kScaleQuarters[8] = {1.0, 0.5, 0.25, 0.125, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0, 1.0 / 12.0};
 const float kRangeOct[3] = {5.0f, 2.0f, 1.0f};
@@ -65,6 +70,9 @@ struct ProgramDef { const char* name; std::vector<Set> sets; };
 #define OSC1(hz, shape, lvl) {kV1Freq, HZ(hz)}, {kV1Shape, shape}, {kV1Level, lvl}
 #define OSC2(hz, shape, lvl) {kV2Freq, HZ(hz)}, {kV2Shape, shape}, {kV2Level, lvl}
 #define FILTER(hp, hz, res, env, dec) {kVcfMode, hp}, {kCutoff, CUT(hz)}, {kRes, res}, {kVcfEnv, env}, {kVcfDecay, D(dec)}
+// VCO k's effect (k: 0 or 1; post: 1 POST, 0 PRE)
+#define FX(k, type, mix, p1, p2, post) {fxParam(k, kFxType), (float)(anvfx::type)}, {fxParam(k, kFxMix), mix}, {fxParam(k, kFxP1), p1}, \
+                                        {fxParam(k, kFxP2), p2}, {fxParam(k, kFxPlace), (float)(post)}
 
 const std::vector<ProgramDef>& factoryPrograms()
 {
@@ -154,6 +162,38 @@ const std::vector<ProgramDef>& factoryPrograms()
                           VEL(100, 0, 0, 0, 0, 0, 0, 0)}},
         {"SWELL", {OSC1(65.4f, 0, 70), OSC2(65.9f, 0, 70), {kVcaMode, 0}, {kSeqMod, 1}, FILTER(0, 300, 40, 40, 1.0f),
                    {kVcaDecay, D(2.5f)}, VEL(100, 0, 0, 0, 0, 0, 0, 0)}},
+        // ---- the effect slots (1.1): POST effects ring on after the hit, PRE ones go through the filter and the VCA
+        {"PLATE SNARE", {OSC1(190, 0, 60), {kV1Env, 25}, {kVcoDecay, D(0.05f)}, OSC2(330, 0, 25), {kSeqMod, 1}, {kNoise, 85},
+                         FILTER(0, 3500, 15, 20, 0.12f), {kVcaDecay, D(0.22f)}, VEL(0, 0, 0, 0, 100, 0, 0, 25),
+                         FX(0, FxPlate, 55, 45, 55, 1), FX(1, FxPlate, 55, 45, 55, 1)}},
+        {"GATED KICK", {OSC1(45, 0, 85), {kV1Env, 45}, {kVcoDecay, D(0.06f)}, {kSeqMod, 1}, FILTER(0, 900, 10, 30, 0.15f),
+                        {kVcaDecay, D(0.35f)}, VEL(100, 0, 0, 0, 100, 0, 0, 0), FX(0, FxGatedVerb, 45, 40, 45, 1)}},
+        {"AMP KICK", {OSC1(42, 0, 85), {kV1Env, 55}, {kVcoDecay, D(0.08f)}, {kSeqMod, 1}, FILTER(0, 700, 15, 30, 0.2f),
+                      {kVcaDecay, D(0.5f)}, VEL(100, 0, 0, 0, 100, 0, 70, 0), FX(0, FxAmp, 75, 55, 35, 0)}},
+        {"DUB RIM", {OSC1(480, 0, 70), {kV1Env, 15}, {kVcoDecay, D(0.02f)}, OSC2(1700, 1, 25), {kSeqMod, 1},
+                     FILTER(1, 400, 30, 0, 0.1f), {kVcaDecay, D(0.05f)}, VEL(0, 0, 0, 90, 0, 0, 100, 0),
+                     FX(0, FxDelay, 50, 62.5f, 55, 1)}},
+        {"ROOM TOMS", {OSC1(110, 0, 70), {kV1Env, 30}, {kVcoDecay, D(0.15f)}, OSC2(160, 0, 40), {kFm, 20},
+                       FILTER(0, 2000, 20, 30, 0.2f), {kVcaDecay, D(0.35f)}, SEMI(0, 0, -5, 0, 0, -5, 3, -9),
+                       VEL(100, 0, 80, 0, 90, 60, 0, 70), FX(0, FxRoom, 40, 35, 50, 1), FX(1, FxRoom, 40, 35, 50, 1)}},
+        {"SPACE TOMS", {OSC1(90, 0, 80), {kV1Env, 50}, {kVcoDecay, D(0.2f)}, OSC2(91, 1, 20), FILTER(0, 1200, 25, 30, 0.2f),
+                        {kVcaDecay, D(0.45f)}, SEMI(12, 0, 7, 0, 5, 0, 0, -5), VEL(100, 0, 90, 0, 80, 0, 70, 60),
+                        FX(0, FxDeepVerb, 45, 55, 45, 1)}},
+        {"TAPE COWBELL", {OSC1(545, 1, 60), OSC2(815, 1, 60), {kSeqMod, 1}, FILTER(0, 2500, 40, 20, 0.1f), {kVcaDecay, D(0.3f)},
+                          VEL(100, 0, 60, 100, 0, 60, 100, 0), FX(0, FxTapeEcho, 40, 45, 45, 1), FX(1, FxTapeEcho, 40, 45, 45, 1)}},
+        {"OCTAVE METAL", {OSC1(180, 1, 0), OSC2(520, 1, 80), {kSync, 1}, {kV2Env, 40}, {kVcoDecay, D(0.08f)}, {kFm, 30},
+                          {kSeqMod, 0}, FILTER(1, 800, 30, 0, 0.1f), {kVcaDecay, D(0.25f)}, {kRange, 1},
+                          PIT(0, 29, 0, 50, -21, 0, 42, 13), VEL(100, 40, 70, 40, 100, 40, 70, 90), FX(1, FxDualPitch, 45, 100, 55, 1)}},
+        {"CHORUS PLUCK", {OSC1(65.4f, 1, 80), OSC2(65.7f, 1, 60), FILTER(0, 200, 30, 45, 0.12f), {kVcaDecay, D(0.25f)},
+                          SEMI(0, 0, 0, 12, 0, 0, 7, 5), VEL(100, 0, 80, 60, 0, 90, 70, 0),
+                          FX(0, FxChorus, 60, 40, 60, 0), FX(1, FxEnsemble, 60, 40, 60, 0)}},
+        {"PHASER ACID", {OSC1(65.4f, 1, 80), FILTER(0, 250, 75, 55, 0.18f), {kVcaDecay, D(0.3f)},
+                         SEMI(0, 0, 12, 0, 3, 0, 10, 7), VEL(100, 60, 90, 50, 100, 40, 80, 70), FX(0, FxPhaser, 65, 30, 60, 0)}},
+        {"ROTARY PULSE", {OSC1(41.2f, 1, 80), {kV1Env, 10}, {kVcoDecay, D(0.03f)}, OSC2(82.6f, 1, 40), {kSeqMod, 1},
+                          FILTER(0, 150, 40, 40, 0.1f), {kVcaDecay, D(0.2f)}, VEL(100, 60, 100, 60, 100, 60, 100, 60),
+                          FX(0, FxRotary, 60, 80, 40, 0), FX(1, FxRotary, 60, 80, 40, 0)}},
+        {"CRUSHED BLIPS", {OSC1(523, 0, 70), OSC2(1046, 1, 20), FILTER(0, 3000, 20, 20, 0.1f), {kVcaDecay, D(0.12f)},
+                           SEMI(0, 4, 7, 12, 7, 4, 0, -5), VEL(100, 70, 80, 70, 100, 70, 80, 60), FX(0, FxDecimator, 45, 45.8f, 40, 1)}},
         {"INIT", {}},
     };
     return progs;
@@ -165,8 +205,9 @@ const std::vector<ProgramDef>& factoryPrograms()
 #undef OSC1
 #undef OSC2
 #undef FILTER
+#undef FX
 
-const int kNumPrograms = 37;
+const int kNumPrograms = 49;
 
 class Anvil : public mpc::Plugin
 {
@@ -250,6 +291,17 @@ public:
         add(mpc::choiceParam("vco_reset", "VCO Reset", {"Free", "Reset"}, 0), kVcoReset);
         add(mpc::choiceParam("program", "Program", programs, 0), kProgram);
         add(plugOnly(mpc::choiceParam("program_view", "Program View", programs, 0)), kProgramView);
+        std::vector<std::string> fxNames;
+        for (int t = 0; t < anvfx::kNumFx; ++t) fxNames.push_back(anvfx::fxNames()[t]);
+        for (int k = 0; k < 2; ++k)
+        {
+            const std::string id = "fx" + std::to_string(k + 1), nm = "VCO" + std::to_string(k + 1) + " FX";
+            add(mpc::choiceParam((id + "_type").c_str(), (nm + " Type").c_str(), fxNames, 0), fxParam(k, kFxType));
+            pct((id + "_mix").c_str(), (nm + " Mix").c_str(), 30, fxParam(k, kFxMix));
+            pct((id + "_p1").c_str(), (nm + " Param 1").c_str(), 50, fxParam(k, kFxP1));
+            pct((id + "_p2").c_str(), (nm + " Param 2").c_str(), 50, fxParam(k, kFxP2));
+            add(mpc::choiceParam((id + "_place").c_str(), (nm + " Place").c_str(), {"Pre", "Post"}, 1), fxParam(k, kFxPlace));
+        }
 
         for (int i = 0; i < kNumParams; ++i) defaults_[(size_t)i] = param(i).def;
         int k = 0;
@@ -272,8 +324,8 @@ public:
 
     void prepare(double sampleRate, int maxBlockSize) override
     {
-        (void)maxBlockSize;
         sr_ = sampleRate;
+        scratchR_.assign((size_t)std::max(1, maxBlockSize), 0.0f);
         engine_.prepare(sampleRate);
     }
 
@@ -287,6 +339,8 @@ public:
         if (ctx.numOutputs < 1 || ctx.outputs[0] == nullptr) { inAudio_ = false; return; }
         const Settings st = settings();
         Seq q = sequence(ctx);
+        // the tempo delays follow TEMPO on the INT clock, else the MPC's tempo
+        engine_.setupFx(st, q.clock == ClockInt ? (double)q.bpm : q.ppqPerSample * 60.0 * sr_, n);
         mirroring_.fetch_add(1, std::memory_order_relaxed);
         // the sequencer's keys and PLAY/STOP, between blocks
         const bool run = getBool(kRun);
@@ -297,6 +351,7 @@ public:
 
         float* outL = ctx.outputs[0];
         float* outR = ctx.numOutputs > 1 ? ctx.outputs[1] : nullptr;
+        if (!outR && (int)scratchR_.size() < n) scratchR_.resize((size_t)n);   // a mono host: the right side goes here
         const double ppq0 = q.ppq;
         int pos = 0;
         for (int e = 0; e <= ctx.numMidiEvents; ++e)
@@ -305,14 +360,22 @@ public:
             if (at > pos)
             {
                 q.ppq = ppq0 + q.ppqPerSample * pos;
-                engine_.render(st, q, outL + pos, at - pos);
+                engine_.render(st, q, outL + pos, (outR ? outR : scratchR_.data()) + pos, at - pos);
             }
             pos = at;
             if (e < ctx.numMidiEvents) { q.ppq = ppq0 + q.ppqPerSample * pos; midi(ctx.midi[e], q); }
         }
+        float* outB = outR ? outR : scratchR_.data();
         for (int i = 0; i < n; ++i)
-            if (!std::isfinite(outL[i])) { engine_.reset(); std::memset(outL, 0, sizeof(float) * (size_t)n); break; }
-        if (outR) std::memcpy(outR, outL, sizeof(float) * (size_t)n);
+            if (!std::isfinite(outL[i]) || !std::isfinite(outB[i]))
+            {
+                engine_.reset();
+                std::memset(outL, 0, sizeof(float) * (size_t)n);
+                std::memset(outB, 0, sizeof(float) * (size_t)n);
+                break;
+            }
+        if (!outR)
+            for (int i = 0; i < n; ++i) outL[i] = 0.5f * (outL[i] + outB[i]);   // one output: both sides
 
         // what the panel shows: the step's light (at most every 30 ms), PLAY/STOP after a patched PLAY/STOP input
         sinceStep_ += n;
@@ -354,6 +417,13 @@ public:
             out = b;
             return true;
         }
+        if (index >= kFxBase && index < kNumParams && ((index - kFxBase) % 5 == kFxP1 || (index - kFxBase) % 5 == kFxP2))
+        {
+            const int slot = (index - kFxBase) / 5;
+            anvfx::fxParamText(getInt(fxParam(slot, kFxType)), (index - kFxBase) % 5 - kFxP1, plain * 0.01f, b, sizeof b);
+            out = b;
+            return true;
+        }
         switch (index)
         {
             case kV1Freq: case kV2Freq: hz(kBaseHz * std::exp2(plain)); return true;
@@ -387,6 +457,11 @@ public:
         if (index == kProgram) applyProgram(k);
         if (index == kRange || index == kQuantize)
             for (int i = 0; i < kSteps; ++i) notify(kPitch1 + i);           // the steps show octaves or semitones
+        if (index >= kFxBase && index < kNumParams && (index - kFxBase) % 5 == kFxType)
+        {
+            notify(index + kFxP1);                                           // a new type: its parameters read anew
+            notify(index + kFxP2);
+        }
         if (index == kTrigger && k == 1) keys_.fetch_or(1u, std::memory_order_relaxed);
         if (index == kAdvance && k == 1) keys_.fetch_or(2u, std::memory_order_relaxed);
         mirroring_.fetch_sub(1, std::memory_order_relaxed);
@@ -425,7 +500,7 @@ private:
         info.name = "Anvil";
         info.vendor = "Stephane Schmitz";                  // = plugin.json "manufacturer"
         info.uniqueId = MPC_FOURCC('S', 'k', 'A', 'V');    // = plugin.json "uid"
-        info.version = 1001;
+        info.version = 1100;
         info.isInstrument = true;
         info.numInputs = 0;
         info.numOutputs = 2;
@@ -469,6 +544,14 @@ private:
             s.cableSrc[c] = getInt(kCable1 + 3 * c);
             s.cableDst[c] = getInt(kCable1 + 3 * c + 1);
             s.cableAmt[c] = pc(kCable1 + 3 * c + 2);
+        }
+        for (int k = 0; k < 2; ++k)
+        {
+            s.fxType[k] = mpc::clamp(getInt(fxParam(k, kFxType)), 0, anvfx::kNumFx - 1);
+            s.fxMix[k] = pc(fxParam(k, kFxMix));
+            s.fxP1[k] = pc(fxParam(k, kFxP1));
+            s.fxP2[k] = pc(fxParam(k, kFxP2));
+            s.fxPost[k] = getInt(fxParam(k, kFxPlace)) == 1;
         }
         return s;
     }
@@ -539,6 +622,7 @@ private:
     Engine engine_;
     double sr_ = 44100.0;
     std::array<float, kNumParams> defaults_{};
+    std::vector<float> scratchR_;
     std::array<std::string, kNumParams> units_{};
     std::vector<std::array<float, kNumParams>> programValues_;
     bool built_ = false, skipSameProgram_ = false, inAudio_ = false, runShown_ = true;

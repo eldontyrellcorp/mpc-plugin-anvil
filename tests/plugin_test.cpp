@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <complex>
 #include <cstdio>
 #include <cstring>
@@ -65,6 +66,7 @@ struct Plug
 {
     AEffect* e = nullptr;
     double rate;
+    std::vector<float> right;                     // the right output of the last render
     explicit Plug(double r = 44100) : rate(r)
     {
         hostRate = r;
@@ -114,6 +116,7 @@ struct Plug
         std::sort(ev.begin(), ev.end(), [](const Note& a, const Note& b) { return a.at < b.at; });
         const size_t n = (size_t)(seconds * rate);
         std::vector<float> out(n);
+        right.assign(n, 0.0f);
         float L[256], R[256];
         float* io[2] = {L, R};
         size_t k = 0;
@@ -149,6 +152,7 @@ struct Plug
             e->processReplacing(e, io, io, (VstInt32)len);
             if (tPlaying) tPpq += tBpm / 60.0 * (double)len / rate;
             std::memcpy(&out[pos], L, sizeof(float) * len);
+            std::memcpy(&right[pos], R, sizeof(float) * len);
         }
         if (cost) *cost = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() / seconds;
         return out;
@@ -658,6 +662,96 @@ int main(int argc, char** argv)
         p.set("Play/Stop", 1.0f);
         x = p.render({}, 3.0);
         check(finite(x) && peak(x) < 1.0 && peak(x) > 0.01, fmt("six cables at once: finite, sounding, peak %.1f dB", db(peak(x))));
+    }
+
+    // ---------------------------------------------------------------- the effects (one per VCO, PRE or POST)
+    {
+        Plug p;
+        auto hit = [&](double secs) { return p.render({{0.05, 0x90, 60, 110}, {0.1, 0x80, 60, 0}}, secs); };
+        p.program(p.prog("SNARE"));
+        p.pick("Note Mode", 0, 2);
+        p.set("Play/Stop", 0.0f);
+        p.quiet(0.1);
+        auto x = hit(1.0);
+        bool same = true;
+        for (size_t i = 0; i < x.size(); ++i) same = same && x[i] == p.right[i];
+        check(same && peak(x) > 0.05, "the effects off: both outputs the same (the sound as before)");
+        // every type, PRE and POST, on both VCOs: finite and under the full scale
+        int bad = 0;
+        std::string worst;
+        double worstPk = -200;
+        for (int place = 0; place < 2; ++place)
+            for (int t = 1; t < 39; ++t)
+            {
+                for (int k = 1; k <= 2; ++k)
+                {
+                    const std::string n = "VCO" + std::to_string(k) + " FX ";
+                    p.pick((n + "Type").c_str(), t, 39);
+                    p.pct((n + "Mix").c_str(), 80);
+                    p.pct((n + "Param 1").c_str(), 70);
+                    p.pct((n + "Param 2").c_str(), 70);
+                    p.pick((n + "Place").c_str(), place, 2);
+                }
+                p.quiet(0.02);
+                x = hit(0.8);
+                const double pk = std::max(peak(x), peak(p.right));
+                if (!finite(x) || !finite(p.right) || pk >= 1.0) { ++bad; worst += p.disp(p.find("VCO1 FX Type")) + (place ? " POST " : " PRE ") + fmt("%.2f; ", pk); }
+                if (pk > worstPk) worstPk = pk;
+                if (std::getenv("FXPEAKS") && pk > 0.7) std::printf("  %s %s %.2f\n", p.disp(p.find("VCO1 FX Type")).c_str(), place ? "POST" : "PRE", pk);
+            }
+        check(bad == 0, fmt("the 38 types, PRE and POST: finite, under the full scale (%.0f bad, the loudest %.1f dB) ", bad, db(worstPk)) + worst);
+        // POST: a hall's tail rings on after the VCA's decay; PRE: the VCA cuts it
+        for (int k = 1; k <= 2; ++k) p.pick(("VCO" + std::to_string(k) + " FX Type").c_str(), 0, 39);
+        p.program(p.prog("RIMSHOT"));
+        p.pick("Note Mode", 0, 2);
+        p.set("Play/Stop", 0.0f);
+        p.quiet(0.3);
+        x = hit(1.5);
+        const double dry = rms(x, (size_t)(0.6 * p.rate), (size_t)(1.0 * p.rate));
+        p.pick("VCO1 FX Type", 7, 39);                                       // Hall
+        p.pct("VCO1 FX Mix", 60);
+        p.pct("VCO1 FX Param 1", 60);
+        p.pick("VCO1 FX Place", 1, 2);
+        p.quiet(0.02);
+        check(p.disp(p.find("VCO1 FX Type")) == "Hall" && p.disp(p.find("VCO1 FX Param 1")).find(" s") != std::string::npos,
+              "VCO1 FX: Hall, its decay in seconds: " + p.disp(p.find("VCO1 FX Param 1")));
+        x = hit(1.5);
+        const double post = rms(x, (size_t)(0.6 * p.rate), (size_t)(1.0 * p.rate));
+        p.pick("VCO1 FX Place", 0, 2);
+        p.quiet(1.5);
+        x = hit(1.5);
+        const double pre = rms(x, (size_t)(0.6 * p.rate), (size_t)(1.0 * p.rate));
+        check(post > 20.0 * std::max(dry, pre), fmt("POST: the hall rings on after the hit (%.1f dB over the dry, %.1f dB over PRE)",
+                                                    db(post / std::max(dry, 1e-9)), db(post / std::max(pre, 1e-9))));
+        // PRE: a chorus makes the hit stereo, through the filter and the VCA
+        p.program(p.prog("PLUCK BASS"));
+        p.pick("Note Mode", 0, 2);
+        p.set("Play/Stop", 0.0f);
+        p.pick("VCO1 FX Type", 1, 39);                                       // Chorus
+        p.pct("VCO1 FX Mix", 70);
+        p.pick("VCO1 FX Place", 0, 2);
+        p.quiet(0.1);
+        x = hit(0.6);
+        double diff = 0;
+        for (size_t i = 0; i < x.size(); ++i) diff += (x[i] - p.right[i]) * (x[i] - p.right[i]);
+        diff = std::sqrt(diff / (double)x.size());
+        check(diff > 0.1 * rms(x) && finite(x), fmt("PRE chorus: the two outputs differ (%.1f dB under the left)", db(diff / rms(x))));
+        // the cost with both slots on reverbs, PRE (the filter and VCA twice) at 48 kHz
+        Plug q(48000);
+        q.program(q.prog("ACID STEPS"));
+        for (int k = 1; k <= 2; ++k)
+        {
+            const std::string n = "VCO" + std::to_string(k) + " FX ";
+            q.pick((n + "Type").c_str(), 15, 39);                              // Rich Plate
+            q.pct((n + "Mix").c_str(), 40);
+            q.pick((n + "Place").c_str(), 0, 2);
+        }
+        q.pct("VCO2 Level", 60);
+        double cost = 0;
+        tPpq = 0; tPlaying = true;
+        x = q.render({}, 4.0, &cost);
+        tPlaying = false;
+        check(finite(x) && cost < 0.08, fmt("two plates, PRE, at 48 kHz: %.2f %% of real time on this computer", cost * 100));
     }
 
     // ---------------------------------------------------------------- programs, the host, a project

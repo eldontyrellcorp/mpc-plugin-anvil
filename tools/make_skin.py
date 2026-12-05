@@ -1011,6 +1011,41 @@ def setup_banks():
             ((650, 60, 600, 470), ["VCO Reset", "Clock", "Scale", "Tempo"])]
 
 
+# ------------------------------------------------------------------------------------------------ F5 EFFECTS
+FX_HALF = [(24, 628), (652, 1256)]
+
+
+def draw_fx(ctx, img):
+    d = frame(img, "EFFECTS", None)
+    for k, (x0, x1) in enumerate(FX_HALF):
+        n = "VCO%d FX" % (k + 1)
+        d = field(img, d, (x0, 18, x1, 610), "VCO %d EFFECT" % (k + 1))
+        cx = (x0 + x1) / 2
+        # the type: its name in a window (touch it, then turn a Q-Link or the data wheel)
+        text(d, x0 + 20, 82, "TYPE", 16, anchor="lm")
+        text(d, x1 - 20, 82, "38 types, as Noema's", 11.5, (150, 150, 154), kind="reg", anchor="rm")
+        d.rounded_rectangle(sc(x0 + 20, 100, x1 - 20, 164), radius=int(6 * SS), fill=(10, 10, 11, 255), outline=(90, 92, 100, 255), width=SS)
+        place_value(ctx, n + " Type", (x0 + 26, 104, x1 - x0 - 52, 56), 28, argb(PINK_LT))
+        # PRE or POST
+        choice_row(ctx, d, n + " Place", "PLACE", ["PRE", "POST"], "", x0 + 20, 238, x1 - x0 - 40)
+        text(d, cx, 300, "PRE: between VCO %d and the mixer: the filter and the VCA shape it." % (k + 1), 12.5, (170, 170, 174), kind="reg")
+        text(d, cx, 320, "POST: VCO %d at its LEVEL, through the VCA, to the effect; it rings on after." % (k + 1), 12.5, (170, 170, 174), kind="reg")
+        # MIX, PARAM 1, PARAM 2
+        for j, (p, t) in enumerate(((n + " Mix", "MIX"), (n + " Param 1", "PARAM 1"), (n + " Param 2", "PARAM 2"))):
+            x = x0 + (x1 - x0) * (j + 0.5) / 3
+            text(d, x, 380, t, 17)
+            place_knob(ctx, d, p, x, 458, 84, big=True)
+            place_value(ctx, p, (x - 95, 514, 190, 28), 16, argb((200, 200, 204)), touch=False)
+        text(d, cx, 584, "Q-Links, bank %d: TYPE, MIX, PARAM 1, PARAM 2" % (k + 1), 12.5, (150, 150, 154), kind="reg")
+        d = ImageDraw.Draw(img)
+    return d
+
+
+def fx_banks():
+    return [((x0 + 6, 60, x1 - x0 - 12, 520), ["VCO%d FX Type" % (k + 1), "VCO%d FX Mix" % (k + 1), "VCO%d FX Param 1" % (k + 1),
+                                               "VCO%d FX Param 2" % (k + 1)]) for k, (x0, x1) in enumerate(FX_HALF)]
+
+
 # ------------------------------------------------------------------------------------------------ main
 def main():
     pil()
@@ -1038,7 +1073,8 @@ def main():
              ("SEQUENCER", 1, 0, draw_sequencer, sequencer_banks()),
              ("PATCH 1-3", 2, 0, lambda c, i: draw_patch(c, i, 0), patch_banks(0)),
              ("PATCH 4-6", 2, 1, lambda c, i: draw_patch(c, i, 3), patch_banks(3)),
-             ("SETUP", 3, 0, draw_setup, setup_banks())]
+             ("SETUP", 3, 0, draw_setup, setup_banks()),
+             ("EFFECTS", 4, 0, draw_fx, fx_banks())]
     for (name, fn, sub, draw, banks) in pages:
         img = Image.new("RGBA", (W * SS, H * SS), PANEL + (255,))
         ctx = Ctx(index, params, defs)

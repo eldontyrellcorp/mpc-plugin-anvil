@@ -3,8 +3,9 @@
 //
 // Anvil's sound: an analogue-style percussion voice and its eight-step sequencer, all original code.
 //
-//   VCO 1 ─┐                                   ┌─ VCF EG (decay) ─┐
-//   VCO 2 ─┼─ mixer (drives) ─ 4-pole ladder (LP / HP) ─ VCA (decay) ─ volume ─ out
+//   VCO 1 ─ FX 1 (PRE) ─┐                         ┌─ VCF EG (decay) ─┐
+//   VCO 2 ─ FX 2 (PRE) ─┼─ mixer (drives) ─ 4-pole ladder (LP / HP) ─ VCA (decay) ─ + ─ volume ─ out
+//            FX 1 and FX 2 (POST): each VCO at its LEVEL, through the VCA's gain, to its effect; the return ─┘
 //   noise ─┘        ▲ 1-2 FM, sync    ▲ noise / VCF mod            ▲ VCA EG
 //   VCO EG (decay) ─ both VCOs' pitch, each with its own bipolar depth
 //   the sequencer: eight steps, each a pitch and a velocity; the velocity scales the three envelopes
@@ -13,7 +14,15 @@
 // The voice runs at twice the sample rate (a half-band filter brings it down): the oscillators are band-limited
 // (polyBLEP for the square's edges and for sync, polyBLAMP for the triangle's corners), the ladder saturates
 // at its input (a tanh-like curve) so its resonance sings and self-oscillates without blowing up.
+//
+// Each VCO has an effect slot (Noema's 38 types, fx.h), at twice the rate too. PRE: an insert between the VCO and the
+// mixer, so the filter and the VCA shape it. POST: a send of the VCO (times the VCA's gain) whose return joins after the
+// VCA at the VCO's LEVEL, so reverb and delay tails ring on past the hit; a blending type's MIX moves the VCO from the
+// filter to the effect (the reverbs and delays add to it, as on Noema). The effects are stereo: while a PRE slot plays,
+// the mixer, the ladder and the VCA run twice (left and right); otherwise once, the right copying the left's state.
 #pragma once
+
+#include "fx.h"
 
 #include <algorithm>
 #include <array>
@@ -93,6 +102,9 @@ struct Settings
     bool quantize = false, vcoReset = false;
     int cableSrc[kCables] = {}, cableDst[kCables] = {};
     float cableAmt[kCables] = {};
+    int fxType[2] = {0, 0};                    // each VCO's effect: its type (anvfx::FxType), MIX, P1, P2, PRE or POST
+    float fxMix[2] = {0, 0}, fxP1[2] = {0.5f, 0.5f}, fxP2[2] = {0.5f, 0.5f};
+    bool fxPost[2] = {true, true};
 };
 
 struct Seq
@@ -380,6 +392,7 @@ public:
         pitchEg_.setAttack(0.0003f, fs_);
         vcfEg_.setAttack(0.0005f, fs_);
         trigLen_ = (int)(0.005f * fs_);
+        for (auto& f : fx_) f.prepare(fs_);
         reset();
     }
     void reset()
@@ -391,14 +404,17 @@ public:
         pitchEg_.y = vcfEg_.y = vcaEg_.y = 0.0f;
         pitchEg_.attack = vcfEg_.attack = vcaEg_.attack = false;
         ladder_.reset();
-        drive_ = DriveAdaa();
+        ladderR_.reset();
+        drive_ = driveR_ = DriveAdaa();
         dec_.reset();
+        decR_.reset();
+        for (auto& f : fx_) f.reset();
         pink_.fill(0.0f);
         for (float& v : last_) v = 0.0f;
         for (float& v : dstV_) v = 0.0f;
         edgeHigh_.fill(false);
         trigLeft_ = 0;
-        dcX_ = dcY_ = 0.0f;
+        dcX_ = dcY_ = dcXR_ = dcYR_ = 0.0f;
         smoothed_ = false;
         intPhase_ = 0.0;
         mpcActive_ = false;
@@ -437,27 +453,50 @@ public:
     }
     void setTranspose(float semitones) { transpose_ = semitones / 12.0f; }
 
+    // ---- the effects' settings (once per process block of n samples; bpm: the tempo delays' tempo)
+    void setupFx(const Settings& s, double bpm, int n)
+    {
+        for (int k = 0; k < 2; ++k)
+        {
+            fx_[k].setup(s.fxType[k], s.fxMix[k], s.fxP1[k], s.fxP2[k], bpm, 2 * n);
+            fxOn_[k] = s.fxType[k] != anvfx::FxOff && s.fxMix[k] > 0.0f;
+            fxPost_[k] = s.fxPost[k];
+            postDry_[k] = fxOn_[k] && fxPost_[k] ? fx_[k].dryGain() : 1.0f;    // POST blends move the VCO to the effect
+        }
+        stereo_ = (fxOn_[0] && !fxPost_[0]) || (fxOn_[1] && !fxPost_[1]);   // a PRE effect: the filter and VCA twice
+    }
+
     // ---- the sound
-    void render(const Settings& s, const Seq& q, float* out, int n)
+    void render(const Settings& s, const Seq& q, float* outL, float* outR, int n)
     {
         prepareBlock(s, q);
         for (int i = 0; i < n; ++i)
         {
             const double ppq = q.ppq + q.ppqPerSample * i;
-            dec_.push(voice(s, q, ppq));
-            dec_.push(voice(s, q, ppq + 0.5 * q.ppqPerSample));
-            float y = dec_.out();
-            // the output stage: a DC block, then a soft knee from 0.7 to the full scale
-            dcY_ = y - dcX_ + dcR_ * dcY_;
-            dcX_ = y;
-            y = dcY_;
-            const float a = std::fabs(y);
-            if (a > 0.7f) y = (y > 0 ? 1.0f : -1.0f) * (0.7f + 0.3f * sat((a - 0.7f) / 0.3f));
-            out[i] = y;
+            float l, r;
+            voice(s, q, ppq, l, r);
+            dec_.push(l);
+            decR_.push(r);
+            voice(s, q, ppq + 0.5 * q.ppqPerSample, l, r);
+            dec_.push(l);
+            decR_.push(r);
+            outL[i] = outStage(dec_.out(), dcX_, dcY_);
+            outR[i] = outStage(decR_.out(), dcXR_, dcYR_);
         }
     }
 
 private:
+    // the output stage: a DC block, then a soft knee from 0.7 to the full scale
+    float outStage(float y, float& x1, float& y1) const
+    {
+        y1 = y - x1 + dcR_ * y1;
+        x1 = y;
+        y = y1;
+        const float a = std::fabs(y);
+        if (a > 0.7f) y = (y > 0 ? 1.0f : -1.0f) * (0.7f + 0.3f * sat((a - 0.7f) / 0.3f));
+        return y;
+    }
+
     // per block: what does not change from sample to sample
     void prepareBlock(const Settings& s, const Seq& q)
     {
@@ -557,7 +596,7 @@ private:
         return false;
     }
 
-    float voice(const Settings& s, const Seq& q, double ppq)
+    void voice(const Settings& s, const Seq& q, double ppq, float& outL, float& outR)
     {
         for (int k = 0; k < kSmooth; ++k) sm_[k] += (tgt_[k] - sm_[k]) * smCoef_;
         patch(s);
@@ -664,7 +703,14 @@ private:
 
         // ---- the mixer: one source at the top of its LEVEL drives it a little, all three hard (a tanh, anti-aliased)
         auto taper = [](float x) { return 0.6f * x * std::sqrt(std::max(0.0f, x)); };
-        const float mix = drive_.tick(taper(sm_[2]) * v1 + taper(sm_[3]) * v2 + taper(noiseLvl) * noiseIn);
+        // each VCO's PRE effect (stereo), between it and the mixer
+        float v1L = v1, v1R = v1, v2L = v2, v2R = v2;
+        if (fxOn_[0] && !fxPost_[0]) fx_[0].process(v1L, v1R);
+        if (fxOn_[1] && !fxPost_[1]) fx_[1].process(v2L, v2R);
+        const float t1 = taper(sm_[2]), t2 = taper(sm_[3]), nIn = taper(noiseLvl) * noiseIn;
+        const float d1 = t1 * postDry_[0], d2 = t2 * postDry_[1];
+        const float mix = drive_.tick(d1 * v1L + d2 * v2L + nIn);
+        const float mixR = stereo_ ? driveR_.tick(d1 * v1R + d2 * v2R + nIn) : mix;
 
         // ---- the filter
         float fOct = depthOct(sm_[12], 7.0f) * feg;
@@ -674,23 +720,42 @@ private:
         const float g = std::tan(kPi * fc / fs_);
         const float k = 4.6f * std::pow(std::max(0.0f, sm_[7]), 1.5f);
         const float f = ladder_.tick(mix, g, k, s.hp);
+        float fR = f;
+        if (stereo_) fR = ladderR_.tick(mixR, g, k, s.hp);
+        else { ladderR_ = ladder_; driveR_ = drive_; }       // one path: the right keeps the left's state, to part from it
 
         // ---- the VCA
         float gain = aeg;
         if (patched_ & (1u << DstVcaCv)) gain += dstV_[DstVcaCv] / 8.0f;
         gain = std::max(0.0f, std::min(1.5f, gain));
-        const float vca = f * gain;
-        last_[2] = vca;
-        return vca * 2.4f * sm_[9] * sm_[9];
+        float vcaL = f * gain, vcaR = fR * gain;
+        last_[2] = 0.5f * (vcaL + vcaR);
+        // each VCO's POST effect: a send of the VCO at its LEVEL through the VCA's gain, its return after the VCA
+        for (int d = 0; d < 2; ++d)
+        {
+            if (!fxOn_[d] || !fxPost_[d]) continue;
+            // (the effect gets the VCO as PRE does, at full scale, times the VCA's gain; LEVEL scales its return)
+            const float x = (d == 0 ? v1 : v2) * gain, lvl = d == 0 ? t1 : t2;
+            float l = x, r = x;
+            fx_[d].processWet(l, r);
+            vcaL += lvl * l;
+            vcaR += lvl * r;
+        }
+        const float out = 2.4f * sm_[9] * sm_[9];
+        outL = vcaL * out;
+        outR = vcaR * out;
     }
 
     static constexpr int kSmooth = 13;
     float sr_ = 44100.0f, fs_ = 88200.0f;
     Osc osc1_, osc2_;
     Env pitchEg_, vcfEg_, vcaEg_;
-    Ladder ladder_;
-    DriveAdaa drive_;
-    HalfBand dec_;
+    Ladder ladder_, ladderR_;
+    DriveAdaa drive_, driveR_;
+    HalfBand dec_, decR_;
+    anvfx::FxSlot fx_[2];
+    bool fxOn_[2] = {false, false}, fxPost_[2] = {true, true}, stereo_ = false;
+    float postDry_[2] = {1.0f, 1.0f};
     std::array<float, 7> pink_{};
     float drift_[2] = {0, 0}, driftV_[2] = {0, 0};
     float last_[3] = {0, 0, 0};                  // VCO 1, VCO 2, the VCA: for the patch bay and FM
@@ -709,7 +774,7 @@ private:
     double intPhase_ = 0.0;
     bool mpcActive_ = false;
     long lastK_ = 0;
-    float dcX_ = 0, dcY_ = 0, dcR_ = 0.999f;
+    float dcX_ = 0, dcY_ = 0, dcXR_ = 0, dcYR_ = 0, dcR_ = 0.999f;
     uint32_t rng_ = 0x1234567u;
     Settings set_;                               // this block's settings (the sequencer's keys come between blocks)
 };
