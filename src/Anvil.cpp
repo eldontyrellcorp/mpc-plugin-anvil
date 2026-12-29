@@ -317,6 +317,7 @@ public:
         }
         for (int i = 0; i < kNumParams; ++i)
             if (i != kProgramView) setNormalised(i, param(i).toNormalised(programValues_[0][(size_t)i]));
+        buildCcMap();
         built_ = true;
         trace_.start([this](int i) { return i >= 0 && i < numParams() ? param(i).name : std::string(); });
     }
@@ -337,7 +338,7 @@ public:
         tellHost();
         const int n = ctx.numFrames;
         if (ctx.numOutputs < 1 || ctx.outputs[0] == nullptr) { inAudio_ = false; return; }
-        const Settings st = settings();
+        Settings st = settings();
         Seq q = sequence(ctx);
         // the tempo delays follow TEMPO on the INT clock, else the MPC's tempo
         engine_.setupFx(st, q.clock == ClockInt ? (double)q.bpm : q.ppqPerSample * 60.0 * sr_, n);
@@ -357,6 +358,7 @@ public:
         for (int e = 0; e <= ctx.numMidiEvents; ++e)
         {
             const int at = e < ctx.numMidiEvents ? mpc::clamp(ctx.midi[e].sampleOffset, pos, n) : n;
+            if (ccMoved_) { ccMoved_ = false; st = settings(); }   // (a CC moved a control)
             if (at > pos)
             {
                 q.ppq = ppq0 + q.ppqPerSample * pos;
@@ -443,7 +445,7 @@ public:
     void parameterChanged(int index, float /*plain*/) override
     {
         if (!built_ || index < 0 || index >= kNumParams || index == kProgramView || index == kStepView) return;
-        const bool own = mirroring_.load(std::memory_order_relaxed) > 0;
+        const bool own = mirroring_.load(std::memory_order_relaxed) > 0 && !ccSet_;
         trace_.add(own ? mttrace::OwnSet : mttrace::HostSet, index, getNormalised(index), inAudio_);
         if (own) return;
         mirroring_.fetch_add(1, std::memory_order_relaxed);
@@ -500,7 +502,7 @@ private:
         info.name = "Anvil";
         info.vendor = "Stephane Schmitz";                  // = plugin.json "manufacturer"
         info.uniqueId = MPC_FOURCC('S', 'k', 'A', 'V');    // = plugin.json "uid"
-        info.version = 1100;
+        info.version = 1200;
         info.isInstrument = true;
         info.numInputs = 0;
         info.numOutputs = 2;
@@ -573,8 +575,107 @@ private:
         return q;
     }
 
+    // MIDI CC -> control, by the control's name (README: "MIDI controllers"). The standard "sound controller" numbers
+    // where one fits, the rest on numbers the MIDI spec leaves undefined or general purpose. CCs the plugin handles
+    // itself (mod wheel, sustain, expression ...) are not in the map. Keep README.md's table in step.
+    struct CcMap { int cc; const char* name; };
+    static const CcMap* ccMap(int& n)
+    {
+        static const CcMap map[] = {
+            {2, "Note Mode"},
+            {3, "VCO1 Frequency"},
+            {4, "Pitch Range"},
+            {7, "Volume"},
+            {8, "Quantize"},
+            {9, "VCO1 Shape"},
+            {10, "Length"},
+            {12, "VCO Reset"},
+            {14, "VCO1 Envelope"},
+            {15, "Seq Pitch Mod"},
+            {16, "VCO1 Level"},
+            {17, "VCO EG Decay"},
+            {18, "VCO2 Frequency"},
+            {19, "VCO2 Shape"},
+            {20, "VCO2 Envelope"},
+            {21, "Hard Sync"},
+            {22, "VCO2 Level"},
+            {23, "1-2 FM Amt"},
+            {24, "Noise Color"},
+            {25, "Noise/Ext"},
+            {26, "VCA Mode"},
+            {27, "VCF Mode"},
+            {28, "VCF Envelope"},
+            {29, "Noise/VCF Mod"},
+            {30, "Tempo"},
+            {31, "Clock"},
+            {71, "Resonance"},
+            {72, "VCF Decay"},
+            {74, "Cutoff"},
+            {75, "VCA Decay"},
+            {80, "Scale"},
+            {81, "Pitch 1"},
+            {82, "Pitch 2"},
+            {83, "Pitch 3"},
+            {85, "Pitch 4"},
+            {86, "Pitch 5"},
+            {87, "Pitch 6"},
+            {89, "Pitch 7"},
+            {90, "Pitch 8"},
+            {91, "VCO1 FX Mix"},
+            {92, "VCO2 FX Mix"},
+            {102, "Vel 1"},
+            {103, "Vel 2"},
+            {104, "Vel 3"},
+            {105, "Vel 4"},
+            {106, "Vel 5"},
+            {107, "Vel 6"},
+            {108, "Vel 7"},
+            {109, "Vel 8"},
+            {110, "Cable 1 Amount"},
+            {111, "Cable 2 Amount"},
+            {112, "Cable 3 Amount"},
+            {113, "Cable 4 Amount"},
+            {114, "Cable 5 Amount"},
+            {115, "Cable 6 Amount"},
+            {116, "VCO1 FX Param 1"},
+            {117, "VCO1 FX Param 2"},
+            {118, "VCO2 FX Param 1"},
+            {119, "VCO2 FX Param 2"}
+        };
+        n = (int)(sizeof(map) / sizeof(map[0]));
+        return map;
+    }
+    void buildCcMap()
+    {
+        ccParam_.fill(-1);
+        int n = 0;
+        const CcMap* map = ccMap(n);
+        for (int k = 0; k < n; ++k)
+        {
+            for (int i = 0; i < numParams(); ++i)
+                if (param(i).name == map[k].name) { ccParam_[(size_t)map[k].cc] = (short)i; break; }
+            if (ccParam_[(size_t)map[k].cc] < 0) std::fprintf(stderr, "CC %d: no parameter \"%s\"\n", map[k].cc, map[k].name);
+        }
+    }
+
+    // A controller moves its control (and the host's screen with it); a switch takes its position from an equal part
+    // of 0..127. True if one moved.
+    bool controlChange(int cc, int value)
+    {
+        if (cc < 0 || cc > 127 || ccParam_[(size_t)cc] < 0) return false;
+        const int i = ccParam_[(size_t)cc], steps = stepsOf(i);
+        const float x = (float)mpc::clamp(value, 0, 127) / 127.0f;
+        ccSet_ = true;                       // parameterChanged() treats it as a change from the host: switches snap, readouts follow
+        setNormalised(i, steps >= 2 ? (float)zone(x, steps) / (float)(steps - 1) : x);
+        ccSet_ = false;
+        notify(i);
+        ccMoved_ = true;
+        return true;
+    }
+
     void midi(const mpc::MidiEvent& m, const Seq& q)
     {
+        if (m.isController() && controlChange(m.controller(), m.controllerValue())) return;
         if (m.isNoteOn())
         {
             const float vel = (float)m.velocity() / 127.0f;
@@ -628,6 +729,8 @@ private:
     bool built_ = false, skipSameProgram_ = false, inAudio_ = false, runShown_ = true;
     int sinceStep_ = 0;
     std::atomic<int> mirroring_{0};
+    std::array<short, 128> ccParam_{};
+    bool ccMoved_ = false, ccSet_ = false;                 // a CC moved a control: the block's settings are read again
     std::atomic<uint32_t> keys_{0};
     std::array<std::atomic<uint32_t>, (kNumParams + 31) / 32> notify_{};
     mttrace::Trace trace_;

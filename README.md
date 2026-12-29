@@ -112,6 +112,48 @@ The program's name is in the bar over ANVIL on PANEL (touch it to choose one), a
 
 The programs are levelled to about the same loudness.
 
+## MIDI controllers
+
+Anvil answers MIDI CC messages: the control moves on screen and in the sound, and the MPC's parameter display follows. A
+switch takes its position from an equal part of 0 to 127. Where the MIDI specification has a standard number for the
+job, Anvil uses it (7 volume, 71 resonance, 74 cutoff, 72 and 75 the VCF and VCA decays, 91 and 92 the two VCOs' effect mixes); the other controls sit on numbers it leaves undefined or general purpose.
+
+| CC | Control | | CC | Control |
+|---|---|---|---|---|
+| 2 | Note Mode (switch) | | 80 | Scale (switch) |
+| 3 | VCO1 Frequency | | 81 | Pitch 1 |
+| 4 | Pitch Range (switch) | | 82 | Pitch 2 |
+| 7 | Volume | | 83 | Pitch 3 |
+| 8 | Quantize (switch) | | 85 | Pitch 4 |
+| 9 | VCO1 Shape (switch) | | 86 | Pitch 5 |
+| 10 | Length | | 87 | Pitch 6 |
+| 12 | VCO Reset (switch) | | 89 | Pitch 7 |
+| 14 | VCO1 Envelope | | 90 | Pitch 8 |
+| 15 | Seq Pitch Mod (switch) | | 91 | VCO1 FX Mix |
+| 16 | VCO1 Level | | 92 | VCO2 FX Mix |
+| 17 | VCO EG Decay | | 102 | Vel 1 |
+| 18 | VCO2 Frequency | | 103 | Vel 2 |
+| 19 | VCO2 Shape (switch) | | 104 | Vel 3 |
+| 20 | VCO2 Envelope | | 105 | Vel 4 |
+| 21 | Hard Sync (switch) | | 106 | Vel 5 |
+| 22 | VCO2 Level | | 107 | Vel 6 |
+| 23 | 1-2 FM Amt | | 108 | Vel 7 |
+| 24 | Noise Color (switch) | | 109 | Vel 8 |
+| 25 | Noise/Ext | | 110 | Cable 1 Amount |
+| 26 | VCA Mode (switch) | | 111 | Cable 2 Amount |
+| 27 | VCF Mode (switch) | | 112 | Cable 3 Amount |
+| 28 | VCF Envelope | | 113 | Cable 4 Amount |
+| 29 | Noise/VCF Mod | | 114 | Cable 5 Amount |
+| 30 | Tempo | | 115 | Cable 6 Amount |
+| 31 | Clock (switch) | | 116 | VCO1 FX Param 1 |
+| 71 | Resonance | | 117 | VCO1 FX Param 2 |
+| 72 | VCF Decay | | 118 | VCO2 FX Param 1 |
+| 74 | Cutoff | | 119 | VCO2 FX Param 2 |
+| 75 | VCA Decay | | | |
+
+Also: program change. Controls not in the table (the program, the patch bay's sources and destinations, the effects' types, the
+sequencer's buttons) are for the MPC's own automation.
+
 ## Differences from the hardware
 
 - One voice, mono unless an effect makes it stereo. No poly chain, MIDI channel switches or MIDI out.
@@ -131,6 +173,15 @@ sh tests/run.sh             # every program, the clocks, the note modes, the voi
 - `tests/params.lock` keeps the parameters' numbers: new parameters go at the end.
 - `build/tests/plugin_test build/native/anvil.so --levels > src/program_levels.h` levels the programs again after
   one changes.
+
+## Changes
+
+**1.2.0**
+- MIDI CC control: 59 controllers move the panel's knobs and switches, with the standard numbers where the MIDI specification has one. The screen and the MPC's parameter display follow. See "MIDI controllers".
+- A CC that arrives in the middle of an audio buffer takes effect at once, not at the next buffer.
+- The parameters are unchanged (same numbers): projects saved with earlier versions load as they were.
+
+Earlier versions: see the GitHub releases.
 
 ## Licence
 

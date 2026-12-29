@@ -799,6 +799,18 @@ int main(int argc, char** argv)
         check(cost < 0.05, fmt("the cost: %.2f %% of real time on this computer", cost * 100));
     }
 
+    // ---------------------------------------------------------------- MIDI CC
+    {
+        Plug p;
+        p.render({{0.0, 0xB0, 3, 127}, {0.0, 0xB0, 7, 0}}, 0.05);
+        check(std::fabs(p.get(p.find("VCO1 Frequency")) - 1.0) < 0.01 && std::fabs(p.get(p.find("Volume"))) < 0.01,
+              "CC 3 / CC 7 move VCO1 Frequency and Volume");
+        p.render({{0.0, 0xB0, 3, 64}}, 0.05);
+        check(std::fabs(p.get(p.find("VCO1 Frequency")) - 64.0 / 127.0) < 0.01, "CC 3 at 64 is half");
+        p.render({{0.0, 0xB0, 2, 127}}, 0.05);
+        check(std::fabs(p.get(p.find("Note Mode")) - 1.0) < 0.01, "CC 2 at 127 puts the switch Note Mode on its last position");
+    }
+
     std::printf(fails ? "%d FAILED\n" : "ALL PASSED (0 failures)\n", fails);
     return fails ? 1 : 0;
 }
